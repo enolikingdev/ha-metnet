@@ -7,6 +7,19 @@ on:
     - cron: "0 3 * * 1"
 
 jobs:
+  minimum-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test sensors on the minimum supported Home Assistant release
+        run: |
+          version=$(jq -er '.homeassistant' hacs.json)
+          docker run --rm --entrypoint python -w /config \
+            -v "$PWD/custom_components:/config/custom_components:ro" \
+            -v "$PWD/tests:/config/tests:ro" \
+            "ghcr.io/home-assistant/home-assistant:$version" \
+            -B -m unittest discover -s tests -v
+
   hassfest:
     runs-on: ubuntu-latest
     steps:

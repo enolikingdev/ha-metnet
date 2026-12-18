@@ -39,6 +39,8 @@ enforces this with one shared rate limiter for all configured settlements:
 
 ## Installation
 
+Requires Home Assistant 2025.3.0 or later.
+
 ### Marketplace / HACS (custom repository)
 
 Home Assistant 2026.11+: *Settings → Marketplace* → add custom repository
