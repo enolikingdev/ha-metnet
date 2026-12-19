@@ -282,6 +282,14 @@ class MetnetCard extends HTMLElement {
     const stationUrl = this._hass && Object.values(this._entities())
       .map((id) => this._hass.states[id]?.attributes?.station_url)
       .find(Boolean);
+    // Only allow https links from the API (blocks javascript:, data:, etc.).
+    const safeUrl = (() => {
+      try {
+        return new URL(stationUrl).protocol === "https:" ? stationUrl : SOURCE_URL;
+      } catch (_e) {
+        return SOURCE_URL;
+      }
+    })();
     return `
       <div class="footer">
         <span class="time ${time?.stale ? "stale" : ""}">
@@ -292,7 +300,7 @@ class MetnetCard extends HTMLElement {
               : ""
           }
         </span>
-        <a class="source" href="${esc(stationUrl || SOURCE_URL)}" target="_blank" rel="noopener">
+        <a class="source" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">
           ${esc(this._t("source"))}: MetNet.hu
         </a>
       </div>`;
