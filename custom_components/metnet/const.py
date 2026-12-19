@@ -14,6 +14,9 @@ DEFAULT_SCAN_INTERVAL = timedelta(minutes=2)
 MIN_SCAN_INTERVAL_MINUTES = 2
 MAX_SCAN_INTERVAL_MINUTES = 120
 
+# The computer forecast is refreshed a few times a day.
+FORECAST_SCAN_INTERVAL = timedelta(minutes=30)
+
 ATTRIBUTION = "Forrás: MetNet.hu (https://www.metnet.hu/)"
 
 DATA_LIMITER = "limiter"

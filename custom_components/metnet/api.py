@@ -13,8 +13,9 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import aiohttp
 
@@ -27,6 +28,9 @@ TIMEOUT = aiohttp.ClientTimeout(total=30)
 
 # The settlement search returns at most this many matches.
 MAX_SEARCH_RESULTS = 8
+
+# Times in the forecast are Hungarian local wall-clock times.
+TZ = ZoneInfo("Europe/Budapest")
 
 # MetNet: "please do not query more than once per minute".
 MIN_REQUEST_SPACING = 60.0
@@ -113,12 +117,68 @@ class StationReading:
 
 
 @dataclass(slots=True)
+class Conditions:
+    """Model weather for the settlement right now (the ``now`` block)."""
+
+    icon: str | None
+    weather: str | None
+    temperature: float | None
+    feels_like: float | None
+    humidity: float | None
+    wind_speed: float | None
+    wind_gust: float | None
+    wind_bearing: float | None
+    precipitation: float | None
+
+
+@dataclass(slots=True)
+class ForecastHour:
+    """One step of the short-range forecast (MetNet uses 3-hour steps)."""
+
+    time: datetime
+    icon: str | None
+    weather: str | None
+    temperature: float | None
+    precipitation: float | None
+    precipitation_probability: float | None
+    wind_speed: float | None
+    wind_bearing: float | None
+
+
+@dataclass(slots=True)
+class ForecastDay:
+    """One day of the forecast."""
+
+    date: datetime
+    label: str | None
+    icon: str | None
+    weather: str | None
+    temperature_min: float | None
+    temperature_max: float | None
+    precipitation: float | None
+    precipitation_probability: float | None
+    summary: str | None
+
+
+@dataclass(slots=True)
+class Forecast:
+    """Response of the /szamitogepes endpoint."""
+
+    place: Place
+    now: Conditions | None
+    hours: list[ForecastHour]
+    days: list[ForecastDay]
+    url: str | None
+
+
+@dataclass(slots=True)
 class Current:
     """Response of the /most endpoint."""
 
     place: Place
     station: StationReading | None
     raw: dict[str, Any]
+    now: Conditions | None = None
 
 
 def _float(value: Any) -> float | None:
@@ -158,7 +218,106 @@ def parse_current(data: dict[str, Any]) -> Current:
             pressure=_float(st.get("pressure")),
             url=url,
         )
-    return Current(place=place, station=station, raw=data)
+    return Current(place=place, station=station, raw=data, now=_conditions(data.get("now")))
+
+
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _conditions(now: Any) -> Conditions | None:
+    if not isinstance(now, dict) or not now:
+        return None
+    return Conditions(
+        icon=_str(now.get("icon")),
+        weather=_str(now.get("weather")),
+        temperature=_float(now.get("temperature")),
+        feels_like=_float(now.get("feelsLike")),
+        humidity=_float(now.get("humidity")),
+        wind_speed=_float(now.get("wind")),
+        wind_gust=_float(now.get("gust")),
+        wind_bearing=_float(now.get("direction")),
+        precipitation=_float(now.get("precipitation")),
+    )
+
+
+def _hour_minute(value: Any) -> tuple[int, int] | None:
+    try:
+        hour, minute = str(value).split(":", 1)
+        return int(hour), int(minute)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_forecast(data: dict[str, Any], now: datetime | None = None) -> Forecast:
+    """Parse a /szamitogepes response.
+
+    The API gives local (Hungarian) wall-clock times without a date: hours as
+    ``"19:00"`` in ascending order starting at or after the current hour, days
+    as ``"12.19."``. ``now`` (timezone-aware, Europe/Budapest) anchors them.
+    """
+    try:
+        place = Place.from_api(data["place"])
+    except (KeyError, TypeError, ValueError) as err:
+        raise MetnetResponseError(f"Unexpected /szamitogepes response: {err}") from err
+
+    now = (now or datetime.now(TZ)).astimezone(TZ)
+
+    hours: list[ForecastHour] = []
+    previous: datetime | None = None
+    for item in data.get("hours") or []:
+        if not isinstance(item, dict) or (hm := _hour_minute(item.get("time"))) is None:
+            continue
+        when = now.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+        if previous is None:
+            # The first step is the next one: a time far behind "now" is tomorrow.
+            if when < now - timedelta(hours=3):
+                when += timedelta(days=1)
+        else:
+            while when <= previous:
+                when += timedelta(days=1)
+        previous = when
+        hours.append(
+            ForecastHour(
+                time=when,
+                icon=_str(item.get("icon")),
+                weather=_str(item.get("weather")),
+                temperature=_float(item.get("temperature")),
+                precipitation=_float(item.get("precipitation")),
+                precipitation_probability=_float(item.get("pop")),
+                wind_speed=_float(item.get("wind")),
+                wind_bearing=_float(item.get("direction")),
+            )
+        )
+
+    days: list[ForecastDay] = []
+    for item in data.get("days") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            month, day = (int(x) for x in str(item.get("date")).strip(".").split(".")[:2])
+            year = now.year + 1 if month < now.month - 6 else now.year
+            date = datetime(year, month, day, tzinfo=TZ)
+        except (TypeError, ValueError):
+            continue
+        days.append(
+            ForecastDay(
+                date=date,
+                label=_str(item.get("label")),
+                icon=_str(item.get("icon")),
+                weather=_str(item.get("weather")),
+                temperature_min=_float(item.get("min")),
+                temperature_max=_float(item.get("max")),
+                precipitation=_float(item.get("precipitation")),
+                precipitation_probability=_float(item.get("pop")),
+                summary=_str(item.get("summary")),
+            )
+        )
+
+    url = _str(data.get("url"))
+    if url:
+        url = url.split("?", 1)[0]
+    return Forecast(place=place, now=_conditions(data.get("now")), hours=hours, days=days, url=url)
 
 
 class MetnetClient:
@@ -214,3 +373,10 @@ class MetnetClient:
         """Current weather of a place and its nearest station's measurement."""
         data = await self._get("most", {"lat": round(latitude, 4), "lon": round(longitude, 4)})
         return parse_current(data)
+
+    async def async_get_forecast(self, latitude: float, longitude: float) -> Forecast:
+        """Computer forecast of a place: 3-hourly for about a day, then daily."""
+        data = await self._get(
+            "szamitogepes", {"lat": round(latitude, 4), "lon": round(longitude, 4)}
+        )
+        return parse_forecast(data)

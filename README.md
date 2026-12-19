@@ -22,6 +22,20 @@ nearest to it** (as MetNet's API reports it). Each settlement becomes a device w
 | Station | name of the nearest station (attributes: distance, station page) |
 | Station distance | km (disabled by default) |
 
+Each device also has a **weather entity** (`weather.metnet_<settlement>`) with MetNet's computer
+forecast (`/szamitogepes` endpoint):
+
+* current condition, feels-like temperature, gusts and wind direction from the
+  model; temperature, humidity and wind speed from the nearest station when it
+  reports them (otherwise from the model), pressure from the station only;
+* **hourly** forecast (MetNet gives 3-hour steps for about a day) and **daily**
+  forecast (min/max, precipitation, chance of precipitation);
+* attribute `forecast_summary`: MetNet's written daily summaries in Hungarian.
+
+The forecast is fetched every 30 minutes through the same rate limiter. MetNet's
+icon codes are not documented, so the condition is derived from the Hungarian
+weather description.
+
 Add the integration again to follow more settlements.
 
 > The API cannot target a station directly, only a settlement. Stations that are

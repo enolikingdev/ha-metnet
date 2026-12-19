@@ -100,7 +100,7 @@ async def async_setup_entry(
     entry: MetnetConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.current
     async_add_entities(MetnetSensor(coordinator, description) for description in SENSORS)
 
 

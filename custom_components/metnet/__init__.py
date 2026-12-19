@@ -13,9 +13,14 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN
-from .coordinator import MetnetConfigEntry, MetnetCoordinator
+from .coordinator import (
+    MetnetConfigEntry,
+    MetnetCoordinator,
+    MetnetData,
+    MetnetForecastCoordinator,
+)
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.WEATHER]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/metnet/metnet-card.js"
@@ -34,13 +39,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: MetnetConfigEntry) -> bool:
     """Set up one place from a config entry."""
-    coordinator = MetnetCoordinator(hass, entry)
-    entry.runtime_data = coordinator
+    data = MetnetData(
+        current=MetnetCoordinator(hass, entry),
+        forecast=MetnetForecastCoordinator(hass, entry),
+    )
+    entry.runtime_data = data
     # Do not block setup on the first fetch: the shared rate limiter may hold
     # it back for up to a minute per configured place. Entities stay
     # unavailable until the first answer arrives.
     entry.async_create_background_task(
-        hass, coordinator.async_refresh(), f"metnet first refresh {entry.title}"
+        hass, data.current.async_refresh(), f"metnet first refresh {entry.title}"
+    )
+    entry.async_create_background_task(
+        hass, data.forecast.async_refresh(), f"metnet first forecast {entry.title}"
     )
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
